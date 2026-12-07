@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Inference &amp; Gemini 4 Thinking Level — jisu.log</title>
+  <meta name="description" content="확률적 토큰 결정부터 GPU의 Prefill/Decode, VRAM 대역폭, Gemini 4(Hydrogen·Neon·Carbon)와 thinking_level까지 정리한 글" />
+  <link rel="icon" type="image/png" href="../images/avatar.png" />
+  <link rel="stylesheet" href="../styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="site-header">
+      <a class="brand" href="../index.html">jisu<span>.log</span></a>
+      <nav class="nav">
+        <a href="../index.html#writing" class="active">Writing</a>
+        <a href="../index.html#playbooks">Playbooks</a>
+        <a href="https://www.linkedin.com/in/jisu0031/" target="_blank" rel="noopener">LinkedIn</a>
+        <a href="https://github.com/Rookie0031" target="_blank" rel="noopener">GitHub</a>
+        <div class="lang-switcher" role="group" aria-label="Language switcher">
+          <button type="button" class="lang-btn active" data-set-lang="ko">KO</button>
+          <button type="button" class="lang-btn" data-set-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-set-lang="zh">中文</button>
+        </div>
+      </nav>
+    </header>
+
+    <article>
+      <div class="article-header">
+        <a class="back-link" href="../index.html" data-i18n="article.back">← 전체 글 목록으로</a>
+        <div class="post-meta">
+          <time datetime="2026-11-22">2026. 11. 22</time>
+          <span class="tag">AI Inference</span>
+          <span class="tag">GPU</span>
+          <span class="tag">Gemini 4</span>
+          <span class="tag">Neon</span>
+        </div>
+        <h1 data-i18n="article.title">AI 추론이란 무엇인가?? (feat. Gemini 4와 Thinking Level)</h1>
+      </div>
+
+      <!-- KOREAN -->
+      <div class="article-body lang-content active" data-lang="ko">
+        <h2>배경</h2>
+        <p>
+          최근 Gemini 4 세대가 본격적으로 풀리면서 <strong>Hydrogen, Carbon</strong>에 이어 11월에는 밸런스형 워크호스인 <strong>Neon</strong>까지 합류했다. (초기 모델이었던 Argon의 자리를 실질적으로 Neon이 이어받는 흐름이다.) 흥미로운 건 이제 단순히 "큰 모델 vs 작은 모델"로만 나뉘지 않고, 같은 모델 안에서도 <code>thinking_level</code> 같은 파라미터로 <strong>추론의 깊이</strong>를 직접 조절하게 되었다는 점이다.
+        </p>
+        <p>
+          실무에서 고객들과 AI 이야기를 나누거나 직접 에이전트를 돌려보면 "Inference 비용", "추론 모델", "Temperature" 같은 단어를 하루에도 몇 번씩 쓰게 된다. 그런데 솔직히 처음엔 나도 "추론 = 그냥 모델 돌려서 답 뽑는 거" 정도로 퉁치고 넘어갔던 것 같다.. ㅎㅎ
+        </p>
+        <p>
+          그래서 이번 기회에 무심코 지나쳤던 <strong>AI 추론의 본질</strong>을 한 단계 아래까지 파고들어 보려고 한다. 모델이 확률로 다음 단어를 고르는 원리부터, 호출 순간 GPU와 VRAM 안에서 벌어지는 일, 그리고 Gemini 4(Hydrogen·Neon·Carbon)의 추론 깊이 조절까지 한 번에 정리해보자.
+        </p>
+        <div class="callout">
+          AI 서비스를 개발하거나 모델 선택·파라미터 튜닝을 고민 중인 분들께 도움이 되었으면 좋겠다!
+        </div>
+
+        <h2>추론은 학습과 뭐가 다를까?</h2>
+        <p>AI 모델의 생애주기는 아주 크게 보면 <strong>학습(Training)</strong>과 <strong>추론(Inference)</strong> 두 단계로 나뉜다.</p>
+        <ul>
+          <li><strong>Training</strong>: 방대한 데이터를 읽고 오차를 줄여나가며 모델 내부의 가중치(Parameter)를 계속 업데이트하는 과정이다.</li>
+          <li><strong>Inference</strong>: 학습이 끝나 가중치가 고정된 모델에 새로운 입력을 넣고, 그에 맞는 출력을 계산해내는 과정이다.</li>
+        </ul>
+        <p>
+          우리가 API를 호출하거나 챗봇에 질문을 던질 때 일어나는 모든 과정이 바로 Inference다. 여기서 꼭 기억해야 할 점은, LLM의 추론이 데이터베이스에서 정답을 꺼내오는 게 아니라 <strong>지금까지 나온 단어들을 보고 다음에 올 가장 그럴듯한 단어(Token)를 하나씩 예측해 이어 붙이는 작업</strong>이라는 것이다.
+        </p>
+
+        <h2>AI의 답변은 어떻게 정해질까? (확률적 결정)</h2>
+        <p>예를 들어 모델에게 <code>"대한민국의 수도는"</code>이라고 입력했다고 해보자. 모델은 내부 연산을 마친 뒤, 자신이 알고 있는 전체 단어 사전(Vocabulary)의 모든 토큰에 대해 다음 단어가 될 확률을 계산한다.</p>
+        <pre><code>"서울"  → 92%
+"부산"  → 5%
+"인천"  → 2%
+"제주"  → 1%</code></pre>
+        <p>
+          만약 무조건 1등 확률만 고르면 매번 똑같은 답이 나올 것이다. 하지만 실제 LLM은 이 확률 분포 위에서 <strong>주사위를 굴려 다음 토큰을 뽑는(Sampling)</strong> 방식으로 동작한다. 같은 질문을 던져도 매번 말투나 단어가 미묘하게 달라지는 이유가 바로 이것이다.
+        </p>
+
+        <h3>1. Temperature</h3>
+        <p><code>Temperature</code>는 이 확률 분포를 얼마나 뾰족하게, 혹은 평평하게 만들지 조절하는 파라미터다.</p>
+        <figure>
+          <img src="../images/ai-temperature-sampling.png" alt="Temperature에 따른 다음 토큰 확률 분포 변화" />
+          <figcaption>Temperature 값에 따른 다음 토큰 확률 분포 변화 (직접 제작한 개념도)</figcaption>
+        </figure>
+        <ul>
+          <li><strong>낮은 Temperature (0.0 ~ 0.2)</strong>: 원래 확률이 높던 1등 토큰에 비중을 극단적으로 몰아준다. 일관된 코드 생성이나 정형 데이터 추출에 유리하다.</li>
+          <li><strong>높은 Temperature (1.0 이상)</strong>: 분포를 평평하게 눌러 2~3등 토큰도 뽑힐 기회를 열어준다. 문장이 다채로워지지만 너무 높으면 환각(Hallucination)이 섞이기 쉽다.</li>
+        </ul>
+
+        <h3>2. Top-k와 Top-p</h3>
+        <p>Temperature를 높였더라도 확률이 0.001%인 엉뚱한 단어가 우연히 뽑히면 곤란하다. 그래서 후보군을 한 번 더 걸러낸다.</p>
+        <ul>
+          <li><strong>Top-k</strong>: 확률이 높은 상위 <code>k</code>개의 토큰만 남기고 나머지는 버린다.</li>
+          <li><strong>Top-p (Nucleus Sampling)</strong>: 확률이 높은 순서대로 더했을 때 누적 확률이 <code>p</code>(예: 0.9)가 되는 지점까지만 후보로 남긴다.</li>
+        </ul>
+
+        <h2>심화: LLM을 호출하면 GPU 내부에서는 무슨 일이 일어날까?</h2>
+        <p>앞에서 다음 토큰의 확률을 계산한다고 했는데, 그렇다면 실제로 API를 한 번 호출했을 때 서버 뒤단의 하드웨어 레벨에서는 무슨 일이 벌어질까?</p>
+
+        <h3>왜 하필 CPU가 아니라 GPU를 쓸까?</h3>
+        <p>
+          다음 토큰의 확률을 뽑아내는 과정은 내부적으로 <strong>거대한 행렬 곱셈(Matrix Multiplication)</strong>의 연속이다. 입력 토큰을 숫자로 바꾼 벡터와 수십억~수천억 개의 가중치 행렬을 곱하고 더해야 비로소 어휘 사전 전체의 확률이 나온다.
+        </p>
+        <ul>
+          <li><strong>CPU</strong>: 소수의 고성능 코어가 복잡한 조건 분기와 순차 작업을 빠르게 처리하는 데 강하다.</li>
+          <li><strong>GPU</strong>: 코어 하나하나는 단순하지만, <strong>수천 개의 코어가 서로 독립적인 행렬 곱셈을 동시에 병렬 처리</strong>하는 데 특화되어 있다.</li>
+        </ul>
+        <p>이렇게 병렬 연산에 특화된 GPU 위에서 LLM 추론은 크게 <strong>Prefill</strong>과 <strong>Decode</strong>라는 두 단계로 나뉘어 돌아간다.</p>
+        <figure>
+          <img src="../images/ai-gpu-prefill-decode.png" alt="LLM 추론 시 GPU 내부 동작: Prefill과 Decode 단계" />
+          <figcaption>GPU 내부의 Prefill(연산 병목)과 Decode(메모리 대역폭 병목) 흐름 (직접 제작한 개념도)</figcaption>
+        </figure>
+
+        <h3>0. 모델 가중치 적재와 VRAM</h3>
+        <p>
+          연산이 시작되려면 먼저 수십~수백 GB에 달하는 모델 가중치가 GPU의 고속 메모리인 <strong>VRAM(HBM)</strong>에 올라가 있어야 한다. 여기서 일반 컴퓨터의 RAM과 GPU VRAM의 가장 큰 차이는 <strong>데이터를 실어 나르는 통로의 넓이(메모리 대역폭)</strong>다.
+        </p>
+        <ul>
+          <li><strong>일반 RAM (DDR)</strong>: 용량을 늘리기는 쉽지만 대역폭이 수십~수백 GB/s 수준이라 수천 개 GPU 코어에 데이터를 제때 먹여주기엔 턱없이 좁다.</li>
+          <li><strong>GPU VRAM (HBM)</strong>: 메모리 칩을 GPU 다이 바로 옆에 수직으로 쌓아 연결해 수 TB/s 수준의 넓은 통로로 코어에 데이터를 쏟아붓는다. 대신 용량당 가격이 매우 비싸기 때문에 LLM 서빙 비용의 상당 부분이 여기서 결정된다.</li>
+        </ul>
+
+        <h3>1. Prefill 단계 (연산 병목)</h3>
+        <p>
+          사용자가 보낸 입력 프롬프트가 토큰으로 쪼개져 들어오면, GPU는 입력 전체를 행렬 곱셈으로 묶어 Tensor Core에서 <strong>병렬로 한 번에</strong> 계산한다. 연산량 자체가 병목이 되는 <strong>Compute-bound</strong> 단계이며, 이 계산이 끝나는 순간 첫 토큰이 튀어나온다. 우리가 흔히 보는 <strong>TTFT(Time To First Token)</strong>가 바로 이 단계의 시간이다.
+        </p>
+
+        <h3>2. KV Cache와 Decode 단계 (메모리 대역폭 병목)</h3>
+        <p>
+          Prefill에서 계산한 토큰 간 관계(Attention의 Key·Value 벡터)를 매번 다시 계산하면 너무 느리기 때문에, GPU는 이를 VRAM에 <strong>KV Cache</strong>로 저장해두고 재사용한다. (대화가 길어질수록 VRAM이 차오르는 이유다.)
+        </p>
+        <p>
+          첫 토큰이 나온 뒤부터는 답변 토큰을 <strong>한 번에 하나씩</strong> 순차적으로 뽑아내는 Decode 단계에 들어간다. 이때는 매 토큰마다 VRAM에 있는 수십 GB의 가중치와 KV Cache를 코어로 계속 실어 날라야 하므로, 연산 속도보다 <strong>VRAM 메모리 대역폭이 성능을 좌우하는 Memory-bound</strong> 상태가 된다.
+        </p>
+        <pre><code>첫 글자가 늦게 뜬다   → Prefill (입력 프롬프트 길이 / 연산 병목)
+글자가 천천히 찍힌다   → Decode (VRAM 대역폭 / 모델 크기 / KV Cache)</code></pre>
+
+        <h2>파라미터 크기만이 전부가 아니게 된 이유</h2>
+        <p>
+          예전에는 모델 성능을 높이려면 파라미터 수와 학습 데이터를 무작정 키우는 <strong>Training-time Scaling</strong>이 정석이었다. 하지만 최근에는 이미 학습이 끝난 모델이라도 <strong>추론 시점에 연산량을 더 투입하면(Test-time Compute)</strong> 훨씬 어려운 문제를 풀 수 있다는 점이 핵심이 되었다.
+        </p>
+        <figure>
+          <img src="../images/ai-inference-vs-reasoning.png" alt="일반 추론과 Reasoning 모델의 실행 흐름 비교" />
+          <figcaption>단일 패스 추론과 내부 검증 루프를 도는 Reasoning 모델의 차이 (직접 제작한 개념도)</figcaption>
+        </figure>
+        <p>
+          일반 추론은 프롬프트를 받자마자 바로 답변을 출력하지만, Reasoning 모델은 최종 답변 전에 내부적으로 <strong>Thinking Token</strong>을 생성하며 <code>계획 수립 → 자체 검증 → 오류 수정</code> 루프를 돈다. 결국 <strong>추론의 깊이 = 답을 내기 전에 내부적으로 Decode 검증 루프를 얼마나 더 돌 것인가</strong>로 볼 수 있다.
+        </p>
+
+        <h2>Gemini 4 (Hydrogen·Neon·Carbon)와 <code>thinking_level</code></h2>
+        <p>
+          최근 완성된 Gemini 4 라인업을 보면 이런 구조가 모델 티어와 API 설계에 그대로 녹아 있다. 초기 출시 모델이었던 Argon 이후, 현재는 속도·균형·깊이에 따라 <strong>Hydrogen, Neon, Carbon</strong> 3축으로 명확하게 재편되었다.
+        </p>
+        <table>
+          <thead>
+            <tr><th>모델</th><th>포지션</th><th>주로 쓰이는 작업</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Gemini 4 Hydrogen</strong></td><td>초고속·경량 실행 모델</td><td>일상적인 코드 작성, 테스트 실행, Tool 호출이 많은 Agent</td></tr>
+            <tr><td><strong>Gemini 4 Neon</strong></td><td>핵심 밸런스 워크호스 (11월 출시)</td><td>프로덕션 코딩, 리팩토링, 분석·추론, 메인 개발 워크플로우</td></tr>
+            <tr><td><strong>Gemini 4 Carbon</strong></td><td>최상위 장기 추론 플래그십</td><td>복잡한 아키텍처 설계, 대규모 멀티파일 원인 분석</td></tr>
+          </tbody>
+        </table>
+        <h3>애초에 모델이 나뉘는 이유 (학습과 파라미터의 체급 차이)</h3>
+        <p>
+          같은 Gemini 4 세대라도 Hydrogen·Neon·Carbon이 서로 다른 모델로 출시되는 이유는 단순히 추론 옵션만 다르게 묶어둔 것이 아니다. 모델마다 <strong>파라미터 규모와 아키텍처</strong>, 그리고 <strong>사전 학습(Pre-training)과 사후 강화학습(Post-training / RL)에 투입된 데이터·연산량</strong> 자체가 다르다. 즉, 모델 선택은 <strong>기초 체급(기본 지능의 상한선 + 토큰 1개를 뽑을 때 드는 VRAM·연산 단가)</strong>을 결정하는 일이다.
+        </p>
+        <h3>모델 선택에 따라 Thinking Effort가 다르게 작동하는 이유</h3>
+        <p>
+          그렇다면 <em>"가벼운 모델에 <code>thinking_level</code>만 최대로 높이면 무거운 모델을 완전히 대체할 수 있지 않을까?"</em> 라는 의문이 생긴다. 실제로는 모델 체급과 Thinking Effort가 <strong>2차원으로 맞물리는 레버</strong>로 동작하며, 같은 <code>high</code>를 걸더라도 모델마다 <strong>사고 토큰 1개의 추론 밀도</strong>와 <strong>토큰당 비용</strong>이 다르다.
+        </p>
+        <ul>
+          <li><strong>Hydrogen</strong>은 파라미터가 가벼워 매 Decode 스텝마다 VRAM에서 읽는 가중치가 작고 토큰 생성 속도가 압도적으로 빠르다. <code>low</code>~<code>medium</code>에서는 Tool 호출이 많은 Agent 실행에 강하고, <code>high</code>/<code>xhigh</code>로 사고 예산을 늘려도 비용 부담이 적다. 다만 기초 체급의 상한 때문에 아무리 오래 생각시켜도 초고난도 설계 문제에서는 한계가 드러난다.</li>
+          <li><strong>Carbon</strong>은 파라미터 규모가 크고 복잡한 다단계 추론 강화학습을 거쳤기 때문에, 같은 사고 토큰 수를 쓰더라도 한 스텝의 추론 밀도와 잘못된 가설을 스스로 뒤집는 자가 수정 능력이 훨씬 강하다. 대신 1토큰당 Decode 비용과 지연 시간이 크므로 단순 작업에 높은 Thinking Effort를 걸면 과도하게 느리고 비싸진다.</li>
+          <li><strong>Neon</strong>은 이 둘 사이의 핵심 균형점이다. 합리적인 기초 체급 위에 <code>low</code>부터 <code>xhigh</code>까지 추론 레버를 얹어, 평소엔 빠르고 합리적인 비용으로 쓰다가 어려운 문제에서만 Thinking 예산을 높여 Carbon급에 가까운 품질을 끌어내는 방식으로 가장 많이 쓰인다.</li>
+        </ul>
+        <pre><code>모델 선택 (Hydrogen / Neon / Carbon)  → 기초 체급 결정 (파라미터 크기 · 학습량 · 토큰당 VRAM 비용)
+Thinking Effort (low ~ xhigh)         → 이번 요청에 태울 Test-time Compute (사고 토큰 예산 · 검증 깊이)</code></pre>
+        <pre><code>from google import genai
+
+client = genai.Client()
+
+interaction = client.interactions.create(
+    model="gemini-4-neon",
+    input="결제 파이프라인 재시도 로직에서 발생할 수 있는 Race Condition을 분석하고 안전한 락 구조로 수정해줘.",
+    generation_config={
+        "thinking_level": "medium"  # "low" | "medium" | "high" | "xhigh"
+    }
+)
+
+print(interaction.output_text)</code></pre>
+        <p>
+          참고로 Gemini 4에서는 입력 토큰, 내부 Thinking 토큰, 최종 출력 토큰이 모두 1M 통합 Context Window를 공유하며, 내부에서 생성된 Thinking 토큰 역시 API 비용에 포함된다. 또한 최근 Reasoning 모델들은 내부 사고 흐름이 깨지는 걸 막기 위해 기존 <code>Temperature</code> 조절 대신 <code>thinking_level</code> 같은 추론 강도 파라미터를 중심으로 제어하는 방향으로 가고 있다.
+        </p>
+
+        <h2>정리</h2>
+        <ol>
+          <li>AI에서 <strong>추론(Inference)</strong>은 학습된 모델이 대규모 행렬 곱셈과 GPU 병렬 연산으로 다음 토큰의 확률 분포를 계산하고, 샘플링 파라미터를 거쳐 답변을 생성하는 과정이다.</li>
+          <li>실제 체감 속도와 비용은 입력 처리 단계의 <strong>Prefill(연산 병목, TTFT)</strong>과 토큰 생성 단계의 <strong>Decode(VRAM 대역폭 병목, KV Cache)</strong>에 의해 결정된다.</li>
+          <li>Gemini 4의 Hydrogen·Neon·Carbon 라인업과 <code>thinking_level</code>처럼, 이제는 작업 난이도에 따라 <strong>추론 깊이</strong>를 엔지니어가 직접 설계하고 속도·비용·정확도를 트레이드오프하는 시대가 되었다.</li>
+        </ol>
+        <p>
+          무조건 제일 무거운 모델에 최고 추론 레벨을 걸기보다, "이 작업이 Prefill이 큰가, Decode가 긴가, 검증 루프가 정말 필요한가?"를 한 번만 따져봐도 비용과 지연 시간을 훨씬 영리하게 줄일 수 있을 것이다. 다음 글에서는 이렇게 돌아가는 AI Agent의 품질을 실제로 어떻게 평가(Evaluation)할지 정리해보려고 한다. To be continued..!
+        </p>
+
+        <h2>Reference</h2>
+        <ul>
+          <li><a class="squiggly" href="https://ai.google.dev/gemini-api/docs/thinking" target="_blank" rel="noopener">Google AI for Developers — Gemini Thinking Documentation</a></li>
+          <li><a class="squiggly" href="https://blog.google/technology/ai/" target="_blank" rel="noopener">Google Official AI Blog — Gemini 4 Updates</a></li>
+          <li>본문에 포함된 개념 다이어그램 3종(Temperature 확률 분포, GPU Prefill/Decode, Standard Inference vs. Reasoning)은 글의 이해를 돕기 위해 직접 제작했다.</li>
+        </ul>
+      </div>
+
+      <!-- ENGLISH -->
+      <div class="article-body lang-content" data-lang="en">
+        <h2>Background</h2>
+        <p>
+          With the rollout of the Gemini 4 family—expanding from <strong>Hydrogen</strong> and <strong>Carbon</strong> to the newly released balanced workhorse <strong>Neon</strong> (effectively succeeding early Argon)—model selection is no longer just about parameter size. Even within the same model, engineers now explicitly control <strong>reasoning depth</strong> through parameters like <code>thinking_level</code>.
+        </p>
+        <p>
+          In day-to-day engineering, we casually throw around terms like inference cost, latency, and temperature. This post digs one layer deeper into what AI inference actually does: from probabilistic token sampling, to GPU matrix multiplication and VRAM bandwidth, to how Gemini 4's Hydrogen, Neon, and Carbon tiers trade off speed and reasoning depth.
+        </p>
+        <div class="callout">
+          Hope this helps engineers building AI products or tuning inference parameters in production!
+        </div>
+
+        <h2>Training vs. Inference</h2>
+        <ul>
+          <li><strong>Training</strong>: Updating model weights across massive datasets to minimize prediction error.</li>
+          <li><strong>Inference</strong>: Running a frozen model on new inputs to predict and append the most plausible next token, one step at a time.</li>
+        </ul>
+
+        <h2>Probabilistic Token Sampling</h2>
+        <p>Rather than looking up a hardcoded answer, an LLM computes a probability distribution over its entire vocabulary and samples the next token from it.</p>
+        <figure>
+          <img src="../images/ai-temperature-sampling.png" alt="How Temperature Shapes Next-Token Probability" />
+          <figcaption>How temperature reshapes next-token probabilities (Diagram created by author)</figcaption>
+        </figure>
+        <ul>
+          <li><strong>Temperature</strong>: Lower values (0.0–0.2) sharpen the distribution for deterministic code or extraction; higher values (&gt;1.0) flatten it for variety at the risk of hallucinations.</li>
+          <li><strong>Top-k / Top-p</strong>: Truncates the candidate pool so extremely low-probability tokens are filtered out before sampling.</li>
+        </ul>
+
+        <h2>Deep Dive: Inside the GPU During LLM Inference</h2>
+        <p>
+          Computing next-token probabilities boils down to massive chains of <strong>matrix multiplication</strong>. While CPUs excel at sequential branching logic, GPUs pack thousands of cores designed to execute independent matrix operations in parallel.
+        </p>
+        <figure>
+          <img src="../images/ai-gpu-prefill-decode.png" alt="Inside GPU During LLM Inference: Prefill vs. Decode" />
+          <figcaption>GPU Prefill (compute-bound) vs. Decode (memory-bandwidth-bound) phases (Diagram created by author)</figcaption>
+        </figure>
+        <ul>
+          <li><strong>VRAM (HBM)</strong>: Unlike standard DDR RAM (tens to hundreds of GB/s), HBM stacks memory directly beside the GPU die to deliver multiple TB/s of bandwidth so cores do not starve while reading tens of gigabytes of weights.</li>
+          <li><strong>Prefill (Compute-bound)</strong>: Processes all input prompt tokens in parallel across Tensor Cores, directly determining Time To First Token (TTFT).</li>
+          <li><strong>KV Cache &amp; Decode (Memory-bound)</strong>: Caches Attention Key/Value vectors in VRAM and generates output tokens one by one—making VRAM memory bandwidth the primary bottleneck.</li>
+        </ul>
+
+        <h2>Test-Time Compute &amp; Gemini 4 (Hydrogen · Neon · Carbon)</h2>
+        <figure>
+          <img src="../images/ai-inference-vs-reasoning.png" alt="Standard Inference vs. Reasoning (Test-Time Compute)" />
+          <figcaption>Single-pass inference vs. multi-step reasoning loops (Diagram created by author)</figcaption>
+        </figure>
+        <table>
+          <thead>
+            <tr><th>Model</th><th>Positioning</th><th>Best Use Cases</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Gemini 4 Hydrogen</strong></td><td>Ultra-fast, lightweight execution</td><td>Everyday coding, test runs, tool-heavy agents</td></tr>
+            <tr><td><strong>Gemini 4 Neon</strong></td><td>Balanced production workhorse (Nov release)</td><td>Production coding, refactoring, deep analysis, core workflows</td></tr>
+            <tr><td><strong>Gemini 4 Carbon</strong></td><td>Heavyweight long-horizon flagship</td><td>Complex architecture design, multi-file root-cause debugging</td></tr>
+          </tbody>
+        </table>
+        <h3>Why Models Differ — and Why Thinking Effort Behaves Differently Per Model</h3>
+        <p>
+          Hydrogen, Neon, and Carbon are not just the same model with different presets. They differ fundamentally in <strong>parameter scale, architecture, pre-training data/compute, and post-training reinforcement learning (RL)</strong>—which sets each model's base capability ceiling and per-token VRAM/compute cost.
+        </p>
+        <p>
+          Because of this, <strong>model selection</strong> and <strong>thinking effort</strong> act as two separate levers. Even at the same <code>high</code> setting, <strong>Carbon</strong> packs higher reasoning density and stronger self-correction per thinking token (at higher decode cost), <strong>Hydrogen</strong> keeps per-token decode ultra-fast for tool-heavy loops (but hits its base capacity ceiling on the hardest problems), and <strong>Neon</strong> gives a balanced middle tier that scales smoothly from <code>low</code> to <code>xhigh</code> on demand.
+        </p>
+        <pre><code>from google import genai
+
+client = genai.Client()
+interaction = client.interactions.create(
+    model="gemini-4-neon",
+    input="Analyze this payment retry pipeline for race conditions.",
+    generation_config={"thinking_level": "medium"}  # low | medium | high | xhigh
+)
+print(interaction.output_text)</code></pre>
+
+        <h2>Reference</h2>
+        <ul>
+          <li><a class="squiggly" href="https://ai.google.dev/gemini-api/docs/thinking" target="_blank" rel="noopener">Google AI for Developers — Gemini Thinking Documentation</a></li>
+          <li><a class="squiggly" href="https://blog.google/technology/ai/" target="_blank" rel="noopener">Google Official AI Blog — Gemini 4 Updates</a></li>
+          <li>All three conceptual diagrams in this post were created by the author.</li>
+        </ul>
+      </div>
+
+      <!-- CHINESE -->
+      <div class="article-body lang-content" data-lang="zh">
+        <h2>背景</h2>
+        <p>
+          随着 Gemini 4 家族全面铺开——在 <strong>Hydrogen</strong> 与 <strong>Carbon</strong> 之外，11 月又迎来了定位均衡主力（Workhorse）的 <strong>Neon</strong>（实质上接替了早期的 Argon）——模型选型不再只是“大模型 vs 小模型”。开发者现在可以直接通过 <code>thinking_level</code> 等参数控制同一模型的<strong>思考深度</strong>。
+        </p>
+        <p>
+          平时在工程实践中我们常聊推理成本、延迟和 Temperature，但很容易把“AI 推理”当成黑盒。本文从概率采样讲起，深入 GPU 内部（VRAM 带宽、Prefill 与 Decode），最后结合 Gemini 4（Hydrogen·Neon·Carbon）拆解测试时计算（Test-time Compute）的取舍。
+        </p>
+        <div class="callout">
+          希望能帮助正在开发 AI 应用或调优模型参数的工程师建立清晰的心智模型！
+        </div>
+
+        <h2>训练与推理有什么区别？</h2>
+        <ul>
+          <li><strong>Training（训练）</strong>：在海量数据上不断更新模型内部权重，以降低预测误差。</li>
+          <li><strong>Inference（推理）</strong>：固定模型权重后，根据输入逐个预测并拼接下一个最合理的 Token。</li>
+        </ul>
+
+        <h2>AI 的回答是如何决定的？（概率采样）</h2>
+        <p>LLM 并非直接检索标准答案，而是对词表中的每个候选 Token 计算概率分布，再通过采样决定输出。</p>
+        <figure>
+          <img src="../images/ai-temperature-sampling.png" alt="Temperature 对 Token 概率分布的影响" />
+          <figcaption>Temperature 对下一个 Token 概率分布的影响（作者自制示意图）</figcaption>
+        </figure>
+        <ul>
+          <li><strong>Temperature</strong>：低温（0.0–0.2）偏向选择最高概率词，适合代码与结构化提取；高温（&gt;1.0）提升多样性，但也更容易产生幻觉。</li>
+          <li><strong>Top-k / Top-p</strong>：截断极低概率的长尾候选词，避免采样出完全不合逻辑的词。</li>
+        </ul>
+
+        <h2>深入底层：调用 LLM 时 GPU 内部发生了什么？</h2>
+        <p>
+          计算下一个 Token 的概率，本质上是连续的<strong>大规模矩阵乘法</strong>。CPU 擅长复杂分支与串行任务，而 GPU 拥有数千个核心，专为高并发并行矩阵运算而生。
+        </p>
+        <figure>
+          <img src="../images/ai-gpu-prefill-decode.png" alt="GPU 内部的 Prefill 与 Decode 阶段" />
+          <figcaption>GPU 内部的 Prefill（计算受限）与 Decode（显存带宽受限）阶段（作者自制示意图）</figcaption>
+        </figure>
+        <ul>
+          <li><strong>VRAM（HBM）</strong>：相比普通 DDR 内存（几十到几百 GB/s），HBM 通过堆叠封装提供数 TB/s 的超高带宽，确保核心在每个 Token 读取数十 GB 权重时不发生饥饿。</li>
+          <li><strong>Prefill（Compute-bound）</strong>：并行处理全部输入 Prompt，直接决定首字延迟（TTFT）。</li>
+          <li><strong>KV Cache 与 Decode（Memory-bound）</strong>：将计算过的 Attention Key/Value 缓存在显存中复用，逐个生成输出 Token，此时显存带宽成为主要瓶颈。</li>
+        </ul>
+
+        <h2>Test-time Compute 与 Gemini 4（Hydrogen · Neon · Carbon）</h2>
+        <figure>
+          <img src="../images/ai-inference-vs-reasoning.png" alt="标准推理与深度思考模型对比" />
+          <figcaption>单次前向推理与多步内部验证循环的对比（作者自制示意图）</figcaption>
+        </figure>
+        <table>
+          <thead>
+            <tr><th>模型</th><th>定位</th><th>典型适用场景</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Gemini 4 Hydrogen</strong></td><td>超高速轻量执行模型</td><td>日常编码、测试、频繁调用工具的 Agent</td></tr>
+            <tr><td><strong>Gemini 4 Neon</strong></td><td>均衡主力模型（11月发布）</td><td>生产级编码、重构、深度分析与核心工作流</td></tr>
+            <tr><td><strong>Gemini 4 Carbon</strong></td><td>顶级长程深度推理旗舰</td><td>复杂架构设计、跨文件高难度根因排查</td></tr>
+          </tbody>
+        </table>
+        <h3>为什么模型本身会分层，且不同模型的 Thinking Effort 效果也不同？</h3>
+        <p>
+          Hydrogen、Neon 与 Carbon 并非同一模型换个配置那么简单，它们在<strong>参数规模、架构、预训练算力数据以及后训练强化学习（RL）</strong>上就存在本质差异——这决定了每个模型的基础能力上限与单个 Token 的显存/算力单价。
+        </p>
+        <p>
+          因此，<strong>模型选择</strong>（决定基础体量）与 <strong>Thinking Effort</strong>（决定单次请求投入多少 Test-time Compute）是两个独立的调节维度。同样设为 <code>high</code>，<strong>Carbon</strong> 单个思考 Token 的推理密度与自我纠错能力最强但单价更高；<strong>Hydrogen</strong> 每次 Decode 极快适合高频工具调用，但在超难题上会触及基础能力上限；<strong>Neon</strong> 则在两者之间取得平衡，支持从 <code>low</code> 到 <code>xhigh</code> 灵活伸缩。
+        </p>
+        <pre><code>from google import genai
+
+client = genai.Client()
+interaction = client.interactions.create(
+    model="gemini-4-neon",
+    input="分析支付重试链路中可能出现的竞态条件。",
+    generation_config={"thinking_level": "medium"}  # low | medium | high | xhigh
+)
+print(interaction.output_text)</code></pre>
+
+        <h2>Reference</h2>
+        <ul>
+          <li><a class="squiggly" href="https://ai.google.dev/gemini-api/docs/thinking" target="_blank" rel="noopener">Google AI for Developers — Gemini Thinking Documentation</a></li>
+          <li><a class="squiggly" href="https://blog.google/technology/ai/" target="_blank" rel="noopener">Google Official AI Blog — Gemini 4 Updates</a></li>
+          <li>文中三张概念示意图均由作者自行制作。</li>
+        </ul>
+      </div>
+    </article>
+
+    <footer class="site-footer">
+      <span>© 2026 Jisu Jang</span>
+      <div>
+        <a href="https://www.linkedin.com/in/jisu0031/" target="_blank" rel="noopener">LinkedIn</a>
+        <span> / </span>
+        <a href="https://github.com/Rookie0031" target="_blank" rel="noopener">GitHub</a>
+        <span> / </span>
+        <a href="https://velog.io/@rookie0031/posts" target="_blank" rel="noopener">Velog</a>
+      </div>
+    </footer>
+  </div>
+  <script src="../lang.js"></script>
+</body>
+</html>
