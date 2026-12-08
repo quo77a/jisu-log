@@ -130,11 +130,10 @@ body {
 }
 
 .avatar {
-  width: 104px;
-  height: 104px;
-  border-radius: 18px;
-  object-fit: cover;
-  border: 1px solid var(--border);
+  width: 112px;
+  height: 112px;
+  border-radius: 12px;
+  object-fit: contain;
   flex-shrink: 0;
   background: #ffffff;
 }

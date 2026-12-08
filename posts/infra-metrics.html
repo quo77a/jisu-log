@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Software 개발에서 꼭 알아야하는 인프라 메트릭 — jisu.log</title>
+  <meta name="description" content="Software 개발에서 꼭 알아야하는 인프라 메트릭" />
+  <link rel="icon" type="image/png" href="../images/avatar.png" />
+  <link rel="stylesheet" href="../styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="site-header">
+      <a class="brand" href="../index.html">jisu<span>.log</span></a>
+      <nav class="nav">
+        <a href="../index.html#writing" class="active">Writing</a>
+        <a href="../index.html#playbooks">Playbooks</a>
+        <a href="https://www.linkedin.com/in/jisu0031/" target="_blank" rel="noopener">LinkedIn</a>
+        <a href="https://github.com/quo77a" target="_blank" rel="noopener">GitHub</a>
+        <div class="lang-switcher" role="group" aria-label="Language switcher">
+          <button type="button" class="lang-btn active" data-set-lang="ko">KO</button>
+          <button type="button" class="lang-btn" data-set-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-set-lang="zh">中文</button>
+        </div>
+      </nav>
+    </header>
+
+    <article>
+      <div class="article-header">
+        <a class="back-link" href="../index.html" data-i18n="article.back">← 전체 글 목록으로</a>
+        <div class="post-meta">
+          <time datetime="2025-12-28">2025. 12. 28</time>
+          <span class="badge">Infrastructure</span>
+          <span class="tag">Infra</span>
+          <span class="tag">SYSTEM</span>
+          <span class="tag">metrics</span>
+          <span class="tag">observability</span>
+        </div>
+        <h1>Software 개발에서 꼭 알아야하는 인프라 메트릭</h1>
+      </div>
+
+      <div class="article-body">
+        <h2>배경 설명</h2>
+        <p>본인은 첫 소프트웨어 엔지니어 업무를 DevOps로 시작하였다. 좀 더 구체적으로 말하자면.. Platform Engineering 팀에서 내부 개발자 플랫폼 개발, 배포 프로세스 체계화, SRE 등 다양한 업무를 했는데, 그 과정에서 모니터링, observability 확보 그리고 시스템 상태를 참고하여 트러블슈팅들을 도와주는 업무를 많이 하였다.</p>
+        <p>시스템 상태를 본다고하면 CPU, Memory 같은 메트릭들이 대표적으로 떠오르는데, 단순히 이게 높다 낮다 뿐 아니라 왜 이게 애플리케이션 성능에 영향을 주는지 이해를 해야한다. 업무하면서 만났던 많은 개발자 (서비스 개발에 집중하는 엔지니어)들은 생각보다 여러 기능 출시와 제품 개선에 바빠 이런 수치들의 의미에 대해서 깊게 공부할 여력이 없었던 것 같다.</p>
+        <p>따라서 이번 기회에 이를 정리해보고자 한다. LLM 발전에 따라 개발자가 코드에 사용하는 시간이 줄어듦에 따라 이런 수치정보를 이해하는 능력이 중요해지고있다. 따라서 이 글이 모든 소프트웨어 엔지니어들의 발전에 도움이 되면 좋겠으면 하는 .. 바람이 있다. (바이브코딩 포함!)</p>
+        <hr />
+        <h2>시스템 메트릭의 유형들</h2>
+        <p>시스템 상태를 위해 수집해야하는 메트릭은 아주 크게 분류하면 2가지이다.</p>
+        <p>첫번째는 인프라 수준의 메트릭이고 두번째는 애플리케이션 수준 메트릭이다. 두 메트릭의 목적 자체는 애플리케이션이 원하는 기능을 수행하는 정상적인 상태인지를 파악하는데 도움을 준다.</p>
+        <p>이 때 메트릭들은 측정이 가능해야한다! 수치로서 측정이가능해야 엔지니어들끼리 소통하는데 논리적인 판단을 할 수 있기 때문이다. 이번 시간에는 먼저 Infra metrics에 대해 살펴보자</p>
+        <hr />
+        <h2>인프라 메트릭</h2>
+        <p>프로세스는 os로부터 하드웨어 자원을 할당받아 연산을 처리하고, 보통은 연산 처리량에 따라 사용률이 결정된다. 인프라 메트릭은 이 하드웨어 자원에 대한 정보이고 커널이 측정하고 관리한다. 정말 많은 종류들이 있지만 그래도 서비스가 건강한지 판단하는데는 주로 4가지 지표를 보면 된다.</p>
+        <ol>
+        <li>CPU Usage</li>
+        <li>Memory Usage</li>
+        <li>Network Bandwidth</li>
+        <li>Disk Usage + I/O</li>
+        </ol>
+        <hr />
+        <h3><strong>CPU Usage</strong></h3>
+        <div class="callout"><em><strong>Request 처리에는 CPU가 사용되고 CPU 사용률이 100%가 되면 timeout이 발생한다.</strong></em></div>
+        <p>CPU는 모든 연산을 중앙 처리하는 부품이다. 보통 컴퓨터의 두뇌라고 퉁쳐서 표현하고 넘어가는데 좀 더 본질적인 이해를 하기위해서 <strong>트랜지스터를 추가로 설명해보고자한다.</strong></p>
+        <p><figure><img src="https://velog.velcdn.com/images/rookie0031/post/c68a7346-adbc-4378-a065-be831a2bed03/image.png" alt="" loading="lazy" /></figure></p>
+        <p>소스코드를 작성하면 컴파일되서 0과 1의 <strong>기계어 명령</strong>이 되고, 이 명령들은 실행 파일로 저장되며, 실행 시에는 메모리에 0과 1의 <strong>데이터와 명령</strong> 형태로 저장된다. CPU는 이 메모리에 있는 0과 1을 가져와서 연산을 처리하는데, 이 연산 자체가 트랜지스터의 스위칭을 통해 이루어진다.</p>
+        <div align="center">
+        <img src="https://velog.velcdn.com/images/rookie0031/post/687dae39-cde4-4bdf-8a2f-8e8be28ad3a6/image.png" width="400px">
+        </div>
+        <p>컴퓨터는 디지털 신호만 인식할 수 있기 때문에 인간은 데이터를 이진수로 변환하여 전송해야한다. 그래서 트랜지스터라는 전자부품을 통해 <strong>0과 1의 이진수 데이터를 만든다.</strong> 0은 전류가 흐르지 않는 상태, 그리고 1은 전류가 흐르는 상태로 아주 짧은 시간 동안 전류가 흘렀다가 안흘렀다가를 반복하면서 이진수 데이터를 만들고 있다.</p>
+        <div align="center">
+        <img src="https://velog.velcdn.com/images/rookie0031/post/2ab1e053-7faf-49ed-97ab-8df6f4177d1d/image.png" width="400px">
+        </div>
+        <p><strong>HTTP 요청</strong> 같은 작업도 근본적으로는 <strong>수많은 단순한 이진 연산의 집합</strong>으로 분해된다. 예를 들어, 웹 서버 주소를 처리하거나, 네트워크 프로토콜(TCP/IP)에 따라 데이터를 패킷화하는 과정같은 모든 과정은 결국 <strong>덧셈, 비교, 데이터 이동</strong>과 같은 기본 연산으로 구성된다. 이러한 모든 기본 연산 하나하나가 CPU 내의 트랜지스터로 인해 동작한다.</p>
+        <p>이러한 CPU 사용량 통계는 커널이 하드웨어 인터럽트와 타이머를 통해 CPU의 상태를 주기적으로 샘플링하고, 이를 가상 파일 시스템에 기록하여 수집한다. OS에 미리 프로그래밍된 로직에 의해 이루어지며, 하드웨어의 트랜지스터 스위칭 데이터를 기반으로 통계를 만들고 있다.</p>
+        <p>그러니까 요약하면! <strong>CPU Usage</strong>는 CPU 내의 수십억 개 트랜지스터가 1초에 몇 번, 그리고 얼마나 활발하게 <strong>0과 1을 스위칭하고 연산</strong>했는지를 백분율(%)로 나타낸 수치이다.</p>
+        <p>CPU 사용률이 100%가 되면 HTTP 요청이 타임아웃이 발생하는 이유는 정해진 시간 내에 트랜지스터가 처리할 수 있는 스위칭 연산량이 넘었기 때문이다.</p>
+        <p>이로 인해 요청이 대기열에 쌓이거나 처리 지연이 발생하고, 설정된 응답 시간 내에 처리가 완료되지 않으면 클라이언트는 타임아웃 오류를 받는다. 물론 고객은 타임아웃이 떨어질 때 까지 기다려주지않을 가능성이 높다... ㅎㅎ</p>
+        <hr />
+        <h3>Memory Usage</h3>
+        <div class="callout"><em><strong>Out Of Memory가 보고되면 Kernel은 즉시 프로세스를 종료시킨다.</strong></em></div>
+        <p><figure><img src="https://velog.velcdn.com/images/rookie0031/post/e5fd0bd3-1c64-4b2d-86aa-60415b2af53d/image.png" alt="" loading="lazy" /></figure></p>
+        <p>메모리가 커널에게 Out Of Memory를 보고하면 커널은 즉시 프로세스를 종료시키게 된다. 여러 서비스를 운영한다면 하나의 프로세스가 종료되면 일시적으로 다른 프로세스에 더 많은 부하가 가게 되며, 그로 인해 전체 시스템이 셧다운 될 위험이 있다.</p>
+        <p>CPU에 대해 알아보면서 트랜지스터에 대해 살펴봤듯이.. 메모리에는 커패시터를 이해해야한다. CPU가 연산을 처리하기위해서 데이터를 메모리에서 가져오는데 메모리는 **전기적으로 데이터를 임시 저장하는 수많은 커패시터(Capacitor)로 구성되어있다.</p>
+        <p>커패시터는 전하를 저장할 수 있는 작은 기계 장치로, <strong>전하가 충전되어 있으면 1(ON)</strong>, <strong>방전되어 있으면 0(OFF)</strong>을 나타낸다. 트랜지스터는 이 커패시터에 접근하여 데이터를 읽거나 쓸 수 있도록 제어하는 스위치 역할을 한다.</p>
+        <div align="center">
+        <img src="https://velog.velcdn.com/images/rookie0031/post/c05ef079-62fe-44b8-8d89-c4125a30b05a/image.png" width="400px">
+        </div>
+        <p>소스코드를 실행하면 그 프로그램의 변수, 함수, 객체, 실행 중인 명령어들이 모두 0과 1의 형태로 메모리에 저장된다. 예를 들어, <code>int count = 100;</code>이라는 코드를 실행하면, 숫자 100은 이진수 <code>01100100</code>으로 변환되어 메모리의 특정 주소에 있는 8개의 셀에 각각 0 또는 1로 저장된다.</p>
+        <p>웹 애플리케이션을 예로 들어보자. 사용자가 로그인하면 세션 정보, 사용자 권한, 최근 조회한 데이터 등이 메모리에 저장된다. API 요청이 들어오면 데이터베이스에서 가져온 JSON 데이터가 메모리에 로드되고, 이를 가공하는 과정에서 생성되는 중간 객체들도 모두 메모리를 차지한다. 심지어 프로그램 코드 자체도 실행을 위해 메모리에 적재되어 있어야 한다.</p>
+        <p><strong>Memory Usage는 현재 실행 중인 프로세스들이 얼마나 많은 데이터를 메모리 셀(커패시터)에 0과 1로 저장하고 있는지를 나타낸 수치</strong>이다. 일반적으로 바이트(Byte) 단위 또는 전체 메모리 대비 백분율(%)로 표현된다.</p>
+        <p>메모리가 커널에게 Out Of Memory를 보고하면 커널은 즉시 프로세스를 종료시킨다. 물리적 메모리와 스왑 공간마저 바닥나 더 이상 데이터를 저장할 커패시터 공간을 확보할 수 없게 되면, 커널은 시스템 전체의 마비를 막기 위해 OOM(Out Of Memory) 킬러를 가동한다. 이는 가용 자원을 확보하기 위해 특정 프로세스를 강제로 희생시키는 최후의 수단이며, 시스템 전체가 응답 불능 상태에 빠지는 것을 방지하기 위한 커널의 핵심적인 자기방어 기제이다.</p>
+        <p>Memory Usage가 높다는 것은 다음을 의미한다:</p>
+        <ol>
+        <li><strong>많은 데이터 적재</strong>: 실행 중인 프로그램들이 많은 양의 변수, 객체, 버퍼 데이터를 메모리에 보관하고 있다.</li>
+        <li><strong>활발한 메모리 접근</strong>: CPU가 연산을 위해 메모리의 데이터를 빈번하게 읽고 쓰고 있다.</li>
+        <li><strong>잠재적 병목</strong>: 메모리가 부족하면 OS는 디스크를 메모리처럼 사용하는 <strong>스왑</strong> 또는 <strong>페이징</strong>을 시작하는데, 이는 메모리보다 수천 배 느려 성능 저하를 초래한다.</li>
+        </ol>
+        <p>애플리케이션은 종종 자동으로 종료되는데 그 이유는 이유는 운영 체제가 더 이상 프로세스에 필요한 메모리를 할당할 수 없거나, 프로세스가 유효하지 않은 메모리 주소에 접근하려고 시도하기 때문이다.</p>
+        <p>Out Of Memory(OOM) 현상의 경우, 메모리가 모두 소진되면 커널의 OOM 킬러가 실행되어 메모리를 많이 사용하는 프로세스를 강제로 종료시켜 시스템 안정성을 유지한다. 세그먼테이션 폴트는 프로세스가 허용되지 않은 메모리 영역(예: 다른 프로세스의 메모리나 존재하지 않는 주소)에 접근하려 할 때 발생하며, 커널은 이를 감지해 해당 프로세스를 즉시 종료시킨다. 이 두 경우 모두 프로세스가 정상적으로 실행을 계속할 수 없는 상태에 도달했기 때문에, 운영 체제는 애플리케이션을 크래시시켜 추가적인 시스템 손상을 방지한다.</p>
+        <p>이렇게 보면 커널 개발자는 정말 예술의 영역이라고 볼 수 있다..</p>
+        <p><figure><img src="https://velog.velcdn.com/images/rookie0031/post/f0ae70c3-c904-4733-b414-361e60ef93bd/image.png" alt="" loading="lazy" /></figure></p>
+        <p>** 어느 개발자가 캡처한 OOM 로그</p>
+        <hr />
+        <h3>Network Bandwidth</h3>
+        <div class="callout"><strong>호스트의 네트워크 대역폭을 초과하면 패킷 손실이나 지연 시간 급증이 발생한다.</strong></div>
+        <p>CPU나 메모리와 달리, 네트워크 대역폭(Network Bandwidth)은 DevOps나 인프라 직군이 아닌 개발자에게 다소 생소할 수 있다. 컴퓨터는 네트워크 통신을 위해 <strong>NIC(Network Interface Card)</strong>를 사용하며, 이는 전기 신호, 광 신호, 또는 전파를 통해 0과 1의 비트 스트림을 전송하는 물리적 매체를 관리한다.</p>
+        <p><figure><img src="https://velog.velcdn.com/images/rookie0031/post/49aa16b1-4e2b-4de1-9180-17024f19fa33/image.png" alt="" loading="lazy" /></figure></p>
+        <p>아래 사진은 NIC의 실제 사진</p>
+        <div align="center">
+        <img src="https://velog.velcdn.com/images/rookie0031/post/d3067a72-4bb2-4343-bbf9-d741a8805150/image.png" width="400px">
+        </div>
+        <p>애플리케이션에서 데이터를 전송할 때, 데이터는 HTTP, TCP, IP, Ethernet 같은 프로토콜 계층을 거쳐 <strong>패킷</strong> 단위로 분할된다.</p>
+        <p>각 패킷은 헤더(목적지 주소, 순서 번호 등)와 페이로드(실제 데이터)로 구성되며, 모두 0과 1의 비트로 표현된다. 예를 들어, 웹 브라우저가 &quot;GET /index.html HTTP/1.1&quot; 요청을 보내면, 이 텍스트는 ASCII 또는 UTF-8로 인코딩되어 비트 스트림으로 변환된다.</p>
+        <p>예를 들어 서버가 응답으로 1MB 이미지를 보낸다고 하면 약 8,388,608비트(1MB = 1,048,576 Bytes × 8 bits)로 나뉘어 수천 개의 패킷으로 전송된다. NIC는 이 비트들을 초당 수백만에서 수십억 번 송수신하는 역할을 하는 하드웨어이다.</p>
+        <p><strong>Network Bandwidth는 NIC가 1초 동안 송수신할 수 있는 비트(0과 1)의 양을 나타내는 수치</strong>로, bps(bits per second), Mbps(Megabits per second), 또는 Gbps(Gigabits per second) 단위로 표현된다.</p>
+        <p>높은 대역폭 사용은 대량의 데이터 전송(예: 다중 클라이언트 요청, 실시간 스트리밍, 대용량 파일 전송)이나 높은 트래픽 빈도를 의미한다. 그러나 대역폭이 한계에 도달하면 패킷 손실이 증가하게 되고 기대했던 응답이 오지않거나 손실된 데이터만 수신하게 된다.</p>
+        <p>따라서 네트워크 대역폭 메트릭은 인프라의 <strong>데이터 전송 능력</strong>이 애플리케이션의 <strong>네트워크 요구량</strong>을 충족하는지 판단하는 데 필수적이며, 대역폭 부족은 CPU나 메모리가 충분하더라도 병목 현상을 유발해 전체 시스템 성능을 저하시킨다.</p>
+        <hr />
+        <h2>Disk Usage &amp; I/O</h2>
+        <div class="callout"><strong>디스크 사용량(Disk Usage)은 저장 장치에 데이터가 얼마나 저장되어 있는지를 나타내고, 디스크 I/O는 디스크에서 데이터를 읽거나 쓰는 작업의 빈도와 속도를 나타낸다.</strong></div>
+        <p>디스크는 데이터를 영구적으로 저장하는 하드웨어이다. 여기서 말하는 데이터는 로그 등 애플리케이션이 생성하거나 사용하는 모든 데이터를 포함한다.</p>
+        <p>예를 들어서 웹 서버가 사용자 업로드 파일이나 로그를 저장하면 디스크 사용량이 증가한다. 디스크 사용량이 100%에 가까워지면 새로운 데이터를 저장할 공간이 부족해지고, 이는 쓰기 작업 실패나 애플리케이션 오류로 이어질 수 있다.</p>
+        <p><figure><img src="https://velog.velcdn.com/images/rookie0031/post/c8cfa3cf-4a28-42d7-b212-02b0fc1fa382/image.png" alt="" loading="lazy" /></figure></p>
+        <p><strong>디스크 I/O(Input/Output)는 디스크와 CPU 또는 메모리 간의 데이터 전송 활동을 의미한다.</strong> 디스크 I/O는 읽기와 쓰기 작업으로 나뉘며, 초당 전송 바이트 또는 대기 시간으로 측정된다.</p>
+        <p>예를 들어, 데이터베이스 쿼리가 실행될 때 디스크에서 데이터를 읽어 메모리로 로드하거나, 처리된 결과를 디스크에 저장하는 과정이 디스크 I/O에 해당한다.</p>
+        <p><strong>디스크 사용량과 I/O 메트릭은 시스템의 저장 성능과 안정성을 평가하는 데 핵심적이다.</strong></p>
+        <p>운영 체제는 디스크의 상태를 모니터링하여 사용량과 I/O 통계를 수집하며, 이는 /proc/diskstats 같은 파일을 통해 확인할 수 있다. 높은 디스크 사용량은 저장 공간 부족으로 인한 오류를, 높은 I/O 부하는 느린 응답 시간을 유발할 수 있으므로, 이를 모니터링하여 애플리케이션의 요구사항을 충족할 수 있는 디스크 용량과 성능을 확보하는 것이 중요하다. 만약 디스크 사용량이 100%에 도달하거나 I/O가 과부하되면, 애플리케이션은 데이터 읽기/쓰기 실패로 인해 예기치 않게 종료되거나 응답하지 않을 수 있다.</p>
+        <hr />
+        <h2>요약</h2>
+        <p>결론적으로 애플리케이션이 정상 동작하는지 살펴보려면 애플리케이션이 실행되고있는 호스트에서 4가지 지표를 기본으로 살펴봐야한다.</p>
+        <ol>
+        <li>CPU Usage</li>
+        <li>Memory Usage</li>
+        <li>Network Bandwidth</li>
+        <li>Disk Usage + I/O</li>
+        </ol>
+        <p>그리고 어떤 수치가 정상이냐에 대한 절대적인 수치는 없고, 운영을 하면서 정상 수치를 합의하고 그것을 지켜나가는 연습이 필요하다!</p>
+        <hr />
+        <p>다음 글에서는 인프라 메트릭이 아닌, Application 메트릭을 수집하고 해석하는 방법에 대해서 공유해보고자한다</p>
+        <hr />
+        <p style="font-size: 0.9rem; color: var(--muted);">
+          Originally published on <a class="squiggly" href="https://velog.io/@rookie0031/시스템-메트릭" target="_blank" rel="noopener">Velog</a>.
+        </p>
+      </div>
+    </article>
+
+    <footer class="site-footer">
+      <span>© 2026 Jisu Jang (quo77a)</span>
+      <div>
+        <a href="https://www.linkedin.com/in/jisu0031/" target="_blank" rel="noopener">LinkedIn</a>
+        <span> / </span>
+        <a href="https://github.com/quo77a" target="_blank" rel="noopener">GitHub</a>
+        <span> / </span>
+        <a href="https://velog.io/@rookie0031/posts" target="_blank" rel="noopener">Velog</a>
+      </div>
+    </footer>
+  </div>
+  <script src="../lang.js"></script>
+</body>
+</html>

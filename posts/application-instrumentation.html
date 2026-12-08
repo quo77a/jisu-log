@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Application Instrumentation 이란?? — jisu.log</title>
+  <meta name="description" content="Application Instrumentation 이란??" />
+  <link rel="icon" type="image/png" href="../images/avatar.png" />
+  <link rel="stylesheet" href="../styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="site-header">
+      <a class="brand" href="../index.html">jisu<span>.log</span></a>
+      <nav class="nav">
+        <a href="../index.html#writing" class="active">Writing</a>
+        <a href="../index.html#playbooks">Playbooks</a>
+        <a href="https://www.linkedin.com/in/jisu0031/" target="_blank" rel="noopener">LinkedIn</a>
+        <a href="https://github.com/quo77a" target="_blank" rel="noopener">GitHub</a>
+        <div class="lang-switcher" role="group" aria-label="Language switcher">
+          <button type="button" class="lang-btn active" data-set-lang="ko">KO</button>
+          <button type="button" class="lang-btn" data-set-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-set-lang="zh">中文</button>
+        </div>
+      </nav>
+    </header>
+
+    <article>
+      <div class="article-header">
+        <a class="back-link" href="../index.html" data-i18n="article.back">← 전체 글 목록으로</a>
+        <div class="post-meta">
+          <time datetime="2026-03-22">2026. 03. 22</time>
+          <span class="badge">Observability</span>
+          <span class="tag">Instrumentation</span>
+          <span class="tag">OTel</span>
+          <span class="tag">apm</span>
+          <span class="tag">datadog</span>
+        </div>
+        <h1>Application Instrumentation 이란??</h1>
+      </div>
+
+      <div class="article-body">
+        <h2>배경</h2>
+        <p>지난 글에서는 소프트웨어 건강 상태를 알아보기위한 인프라 메트릭에 대해서 다루어보았다.</p>
+        <p><a class="squiggly" href="https://velog.io/@rookie0031/%EC%8B%9C%EC%8A%A4%ED%85%9C-%EB%A9%94%ED%8A%B8%EB%A6%AD" target="_blank" rel="noopener">Software 개발에서 꼭 알아야하는 인프라 메트릭</a></p>
+        <p>그런데 일반적으로 소프트웨어 엔지니어링에서 문제가 발견될 때는 애플리케이션 레벨에서의 증상으로 발견되는것이 대부분이다.</p>
+        <p>예를 들면 유저가 갑자기 사용하던 기능이 안된다던가.. 로그인이 안된다던가.. 앱이 튕겼다던가 하는 그런 것들이다.</p>
+        <p>그래서 시스템의 상태를 이해하기위해서는 Application Metric을 반드시 수집해야한다. (대표적으로 Latency가 있다.) Application Metric 수집을 알기위해 또 Instrumentation 이라는 개념을 알아하는데, 이번에는 이것에 대해 이야기를 해보고자한다!</p>
+        <hr />
+        <h2>Application Instrumentation</h2>
+        <p>Instrumentation은 Application Metric을 측정하기위해 코드를 넣는 작업이다. 그러면 구체적으로 뭘 의미하는걸까? 예시 코드를 살펴보자</p>
+        <pre><code>import time
+
+def get_user(user_id):
+    start = time.time()
+
+    user = query_db(user_id)
+
+    latency = time.time() - start
+    print(f&quot;get_user latency: {latency}s&quot;)
+
+    return user
+</code></pre>
+        <p>예를 들어 이렇게 하면 <code>get_user</code> 함수가 실행된 시간, 즉 Latency를 측정할 수 있다.</p>
+        <p>그런데 이렇게 직접 측정 코드를 넣는 방식에는 아주 큰 문제가있다..</p>
+        <h4>일일이 이런 코드를 넣기 귀찮다!!</h4>
+        <p>모든 API, 모든 함수마다 시작 시간 재고, 끝나고 계산하고, 에러 처리까지 넣는 것은 현실적으로 유지보수가 어렵다. 기능이 늘어날수록 계측 코드는 기하급수적으로 증가하고, 결국 성능 측정을 위한 코드가 비즈니스 로직보다 더 많이 보이게 된다.</p>
+        <hr />
+        <h2>Automatic Instrumentation</h2>
+        <p>그래서 계측 코드 삽입부터 데이터 전송까지를 한 번에 담당해주는 라이브러리가 필요해졌다. 이런 접근 방식을 <strong>Automatic Instrumentation</strong>이라고 부른다.</p>
+        <p>개발자는 비즈니스 로직에 집중하고, Instrumentation은 라이브러리가 대신 처리한다.</p>
+        <p>예를 들어 Java 애플리케이션의 경우, JVM 위에서 동작하는 agent를 함께 붙이면 바이트코드 레벨에서 자동으로 계측이 이루어진다. OpenTelemetry(OTEL) 예시를 보면 이렇다.</p>
+        <pre><code>java -javaagent:path/to/opentelemetry-javaagent.jar \
+     -Dotel.resource.attributes=service.name=your-service-name \
+     -Dotel.traces.exporter=zipkin \
+     -jar myapp.jar
+</code></pre>
+        <p><a class="squiggly" href="https://github.com/open-telemetry/opentelemetry-java-instrumentation" target="_blank" rel="noopener">OpenTelemetry 참고</a></p>
+        <p>Docker Compose에서도 agent JAR 경로와 환경변수만 설정해주면 동일하게 적용할 수 있다.</p>
+        <p>이렇게 하면 자동으로 계측된 정보를 생성할 수 있다.</p>
+        <p><figure><img src="https://velog.velcdn.com/images/rookie0031/post/c94b466a-2cbb-4bbb-a6cc-5fccc39f4529/image.png" alt="" loading="lazy" /></figure></p>
+        <h2>Semantic Convention</h2>
+        <p>자동으로 애플리케이션 메트릭을 생성해주는것은 오케이.. 이렇게 생성된 메트릭 프로토콜처럼 데이터 양식을 표준화할 필요성이 생겼다.</p>
+        <p>예를 들어 HTTP 요청의 latency를 측정한다고 할 때, 어떤 라이브러리는 <code>http.request.duration</code>이라 하고, 어떤 라이브러리는 <code>http_latency_ms</code>라고 하면 서로 다른 서비스 간에 메트릭을 비교하거나 합쳐서 볼 수가 없다.</p>
+        <p>그래서 OpenTelemetry에서는 <strong>Semantic Convention</strong>이라는 표준 네이밍 규칙을 정의하고 있다.</p>
+        <div class="callout">여기서 등장하는 <strong>OpenTelemetry(OTel)</strong>는 CNCF에서 관리하는 오픈소스 Observability 프레임워크로, 트레이스·메트릭·로그 같은 텔레메트리 데이터를 벤더에 종속되지 않고 계측·수집·전송할 수 있게 해주는 표준이다. 현재 Datadog, Grafana, New Relic 등 대부분의 Observability 벤더가 OTel을 지원하고 있어서, 사실상 업계 표준으로 자리잡았다.</div>
+        <p>HTTP 요청 관련 메트릭은 <code>http.server.request.duration</code>, 상태 코드는 <code>http.response.status_code</code>, 이런 식으로 이름과 단위, 속성(attribute)까지 미리 정해놓은 것이다.</p>
+        <p><figure><img src="https://velog.velcdn.com/images/rookie0031/post/0996da25-add3-4b6f-a29e-ec86ff329a54/image.png" alt="" loading="lazy" /></figure></p>
+        <p>자동 계측 라이브러리가 이 Semantic Convention을 따르기 때문에, 어떤 언어에서 어떤 프레임워크를 쓰든 동일한 이름과 형식으로 메트릭이 생성된다. 덕분에 Java로 만든 서비스와 Python으로 만든 서비스의 메트릭을 같은 대시보드에서 비교할 수 있게 되는 것이다.</p>
+        <p><a class="squiggly" href="https://opentelemetry.io/docs/specs/semconv/http/http-spans/#http-client-span" target="_blank" rel="noopener">Semantic conventions for HTTP spans</a></p>
+        <hr />
+        <h3>Metric Storage</h3>
+        <p>자 이제 Latency를 측정하는 것 자체는 어렵지 않지만, 그 데이터를 <strong>어디에, 어떤 형식으로, 얼마나 오래</strong> 보관할지는 또 다른 문제다.</p>
+        <ul>
+        <li>메트릭을 집계하려면?</li>
+        <li>에러와 함께 연관 지으려면?</li>
+        <li>다른 서비스와 비교하려면?</li>
+        </ul>
+        <p>결국 측정된 값은 외부 시스템으로 전송되어 저장되고, 분석될 수 있어야 한다.</p>
+        <h3>시계열 데이터와 저장</h3>
+        <p>하나의 API 엔드포인트에서 초당 수백~수천 건의 요청이 들어온다고 생각해보면, 각 요청마다 latency, status code, timestamp 등이 기록된다. 서비스가 10개, 엔드포인트가 서비스당 20개만 되어도 초당 생성되는 데이터 포인트는 어마어마하다.</p>
+        <p>이걸 전통적인 RDB나 MongoDB 같은 Document DB에 넣으면 아래와 같은 문제들이 있다.</p>
+        <p><strong> 1. 쓰기 성능이 버티질 못한다.</strong></p>
+        <p>매초 수만 건의 INSERT가 발생하는데, 일반 DB는 인덱싱과 트랜잭션 오버헤드 때문에 이런 워크로드에 최적화되어 있지 않다.</p>
+        <p><strong>2. 조회 패턴이 다르다.</strong></p>
+        <p>메트릭 데이터는 거의 항상 &quot;최근 5분간의 p99 latency&quot;, &quot;지난 1시간 동안의 error rate 추이&quot;처럼 시간 범위 기반으로 조회된다. 일반 DB에서 이런 시간 범위 집계를 대량 데이터에 대해 돌리면 굉장히 느리다.</p>
+        <p><strong>3. 오래된 데이터의 관리가 어렵다.</strong></p>
+        <p>1초 단위의 raw 데이터를 영원히 보관할 수는 없으니, 시간이 지나면 1분 → 5분 → 1시간 단위로 다운샘플링해서 압축하고 싶은데, 일반 DB에서는 이런 기능을 직접 구현해야 한다.</p>
+        <p>그래서 등장한 것이 <strong>시계열 데이터베이스(Time-Series Database)</strong>이다.</p>
+        <p><a class="squiggly" href="https://clickhouse.com/" target="_blank" rel="noopener">Fast Open-Source OLAP DBMS - ClickHouse</a></p>
+        <p><figure><img src="https://velog.velcdn.com/images/rookie0031/post/6fd4cbac-d7d0-4200-b712-a5248361dae1/image.png" alt="" loading="lazy" /></figure></p>
+        <p>_대표적인 시계열DB로 자리잡은 ClickHouse.._</p>
+        <p>시계열 DB는 이름 그대로 시간 축을 기준으로 데이터를 저장하고 조회하는 데 특화된 데이터베이스다. Prometheus, InfluxDB, VictoriaMetrics 같은 것들이 있다. 이런 DB들은 대량의 쓰기를 효율적으로 처리하고, 시간 범위 쿼리에 최적화되어 있으며, 오래된 데이터를 자동으로 다운샘플링하거나 만료시키는 기능을 기본으로 제공한다고 한다.</p>
+        <h2>시각화</h2>
+        <p>시계열 DB에 쌓인 숫자 데이터를 터미널에서 쿼리해서 보는 건 현실적이지 않다. 결국 사람이 보고 판단해야 하니까, 시각화가 필요하다. 이 영역에서 사실상 표준처럼 쓰이는 오픈소스가 <strong>Grafana</strong>다. Grafana는 Prometheus, InfluxDB 등 다양한 데이터 소스에 연결해서 대시보드를 구성할 수 있게 해주는 시각화 도구가 필오하다.</p>
+        <p><figure><img src="https://velog.velcdn.com/images/rookie0031/post/eab8099a-cb84-454f-84ce-47d9005654da/image.png" alt="" loading="lazy" /></figure></p>
+        <p>_ClickHouse에 저장된 Trace 데이터를 바탕으로 시각화한 모습_</p>
+        <p>그리고 여기까지 읽다보면 알겠지만.. 이를 운영하기위한 정말 많은 작업들이 필요하다. 시계열 DB의 관리부터 대시보드 관리, 메트릭 선정 및 알람 관리 등등.. 그래서 이런 기술적 문제들을 대신 해결해주는 여러 Application Observability 솔루션들이 시장에 나오게 되었다.</p>
+        <p><figure><img src="https://velog.velcdn.com/images/rookie0031/post/d79a9158-1640-41dc-ba6b-b79f674d4675/image.png" alt="" loading="lazy" /></figure></p>
+        <p>_대표적인 Application Observability 솔루션인 Datadog_</p>
+        <hr />
+        <h2>정리</h2>
+        <p>전체적으로 Application Metric을 얻고 이를 기반으로 의사결정하는데 필요한 흐름을 다시 정리해보면 이렇다.</p>
+        <p><strong>계측 코드 삽입(Instrumentation) → 메트릭 데이터 생성 → 시계열 DB에 저장 → 시각화 도구로 모니터링</strong></p>
+        <p>다음 시간에는 이렇게 얻어진 메트릭 중 어떤 메트릭들을 봐야하는지 정리해보고자 한다!</p>
+        <hr />
+        <p style="font-size: 0.9rem; color: var(--muted);">
+          Originally published on <a class="squiggly" href="https://velog.io/@rookie0031/Application-Instrumentation-이란" target="_blank" rel="noopener">Velog</a>.
+        </p>
+      </div>
+    </article>
+
+    <footer class="site-footer">
+      <span>© 2026 Jisu Jang (quo77a)</span>
+      <div>
+        <a href="https://www.linkedin.com/in/jisu0031/" target="_blank" rel="noopener">LinkedIn</a>
+        <span> / </span>
+        <a href="https://github.com/quo77a" target="_blank" rel="noopener">GitHub</a>
+        <span> / </span>
+        <a href="https://velog.io/@rookie0031/posts" target="_blank" rel="noopener">Velog</a>
+      </div>
+    </footer>
+  </div>
+  <script src="../lang.js"></script>
+</body>
+</html>

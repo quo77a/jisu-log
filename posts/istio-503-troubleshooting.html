@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Istio 도입후 503 conenction refused 에러 트러블 슈팅 — jisu.log</title>
+  <meta name="description" content="Istio 도입후 503 conenction refused 에러 트러블 슈팅" />
+  <link rel="icon" type="image/png" href="../images/avatar.png" />
+  <link rel="stylesheet" href="../styles.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="site-header">
+      <a class="brand" href="../index.html">jisu<span>.log</span></a>
+      <nav class="nav">
+        <a href="../index.html#writing" class="active">Writing</a>
+        <a href="../index.html#playbooks">Playbooks</a>
+        <a href="https://www.linkedin.com/in/jisu0031/" target="_blank" rel="noopener">LinkedIn</a>
+        <a href="https://github.com/quo77a" target="_blank" rel="noopener">GitHub</a>
+        <div class="lang-switcher" role="group" aria-label="Language switcher">
+          <button type="button" class="lang-btn active" data-set-lang="ko">KO</button>
+          <button type="button" class="lang-btn" data-set-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-set-lang="zh">中文</button>
+        </div>
+      </nav>
+    </header>
+
+    <article>
+      <div class="article-header">
+        <a class="back-link" href="../index.html" data-i18n="article.back">← 전체 글 목록으로</a>
+        <div class="post-meta">
+          <time datetime="2025-06-08">2025. 06. 08</time>
+          <span class="badge">Istio</span>
+          <span class="tag">503</span>
+          <span class="tag">Istio</span>
+          <span class="tag">idletime</span>
+          <span class="tag">socket</span>
+        </div>
+        <h1>Istio 도입후 503 conenction refused 에러 트러블 슈팅</h1>
+      </div>
+
+      <div class="article-body">
+        <h2>배경</h2>
+        <p>지난 시간에 istio를 도입과정에서 발생하는 다양한 에러들에 대해서 다루었다. 이번에는 istio 도입 이후 발생하는 <strong>HTTP 503 오류</strong>에 대한 원인 파악과 해결 과정에 대해서 소개하고자한다. 트러블슈팅 과정이 다소 험난?했는데 그만큼 다양한 사람들에게 도움이 되었으면 좋겠다.</p>
+        <p>또한 해당 이슈는 LG Uplus의 기술블로그, 그리고 다양한 github에서 제기되는만큼 전통적인 문제로 보인다</p>
+        <p><a class="squiggly" href="https://techblog.uplus.co.kr/istio-503-uf-%EC%9D%B4%EC%8A%88%EC%99%80-blame-the-network-24c37b5c80c2" target="_blank" rel="noopener">LG Uplus 기술블로그</a></p>
+        <p><figure><img src="https://velog.velcdn.com/images/rookie0031/post/23d25fd5-3653-434b-92c2-72bd84ab5093/image.png" alt="" loading="lazy" /></figure></p>
+        <hr />
+        <h2>tl;dr</h2>
+        <ul>
+        <li>Node.js, FastAPI 등은 기본적으로 HTTP Keep-Alive가 활성화되어 있으며, <strong>5초 이상의 유휴 시간이 지나면 커넥션을 종료</strong>하게 된다.</li>
+        </ul>
+        <ul>
+        <li>반면, istio proxy는 <strong>기본 idleTimeout이 1시간</strong>으로 설정되어 있어, 해당 커넥션이 여전히 유효하다고 간주하고 재사용을 시도한다.</li>
+        </ul>
+        <ul>
+        <li>이때 istio proxy는 <strong>서버가 이미 닫은 소켓에 요청을 보내게 되며</strong>, TCP 레벨에서 <strong>RST 또는 FIN 패킷</strong>을 받게 된다.</li>
+        </ul>
+        <ul>
+        <li>이로 인해 Envoy는 클라이언트에게 <strong>503 오류 (upstream_reset_before_response_started)</strong> 를 반환한다,</li>
+        </ul>
+        <ul>
+        <li>트래픽이 많을 경우 소켓 수가 급증하면서, 서버가 보낸 연결 종료 신호(RST/FIN)가 프록시에서 제때 처리되지 못하고, 그 사이에 프록시가 해당 죽은 커넥션을 재사용하려는 레이스 컨디션이 발생할 확률이 높아져 503 에러가 빈번하게 발생한다.</li>
+        </ul>
+        <p><figure><img src="https://velog.velcdn.com/images/rookie0031/post/f2cd25b4-ac32-4514-b5ac-fb5d5b6a7d13/image.png" alt="" loading="lazy" /></figure></p>
+        <h3>1. 현상 파악</h3>
+        <p>가장 먼저 어떤 서비스에서, 어떤 경우에 503에러가 발생하는지 파악하기위해 프록시 서버의 datadog에서 집계되는 에러 로그와 기록된 api path를 추적해보았다.</p>
+        <p>그 결과 특정 api path로 프록시할 때만 503 에러가 과도하게 발생되는 것을 확인하였다.</p>
+        <hr />
+        <h3>2. 에러 가시성 확보</h3>
+        <p>현상을 파악하였으니, 원인 파악을 시작한다. 원인 파악을 위해 반드시 필요한 정보는 에러 로그! 에러 가시성을 확보하기위해 아래 활동을 하였다.</p>
+        <ol>
+        <li><a class="squiggly" href="https://istio.io/latest/docs/tasks/observability/telemetry/" target="_blank" rel="noopener">Telemetry API</a>를 사용하여 access log를 활성화하였다. 이를 통해 inbound, outbound 요청에 대한 로그를 남긴다.</li>
+        </ol>
+        <ol>
+        <li>매번 컨테이너에서 로그를 보기 번거로우니 istio-proxy에 annotation을 추가하여 데이터독으로 로그를 보낼 수 있도록 설정하였다. 이를 통해 데이터독에서 로그를 볼 수 있게 설정하였다.</li>
+        </ol>
+        <p>(사진은 보안상 문제로 생략)</p>
+        <p>istio-proxy의 로그를 좀 더 살펴본 결과 A서버의 특정 api를 사용할 때 503에러가 급증하는 것을 볼 수 있었다. 해당 서버의 APM으로 확인하니 이는 rps 1000까지되는 대량 트래픽을 받는 path 였다.</p>
+        <hr />
+        <h3>3. 문제 재현</h3>
+        <p>2번 단계에서 문제는 1000 rps 이상 대량 트래픽 상황에서 발생한다는 힌트를 얻었다. 트래픽이 많아지면 해당 문제가 발생한다는 사실을 확인하기위해 개발 환경에서 부하테스트를 진행한다.</p>
+        <p>같은 조건으로 문제를 재현하기위해 side-car container가 주입된 상태로, 대량 트래픽을 in-cluster로 발생시켜야했다. 그래서 k6를 ephemeral container로 주입하고 문제의 A 서버로 부하테스트를 진행했다. 그 결과 503 에러가 재현되었다.</p>
+        <p><figure><img src="https://velog.velcdn.com/images/rookie0031/post/28d061a1-550d-43bd-b4e2-a8a95f4ef576/image.png" alt="" loading="lazy" /></figure></p>
+        <hr />
+        <h3>4. 원인 고찰</h3>
+        <p>문제를 발생시키는 사항이 확인이되었으므로 원인을 파악해보자. 여러 조사를 통해 파악하고 내린 결론은 아래와 같다.</p>
+        <p>http keep alive 구조에서 기존에 tcp 연결에 사용된 소켓을 재사용 풀에 넣고 재사용한다. 원래대로라면 서버측에서 tcp 연결 종료하면 클라이언트단에서 해당 소켓을 http 요청에 재사용하지않고 정리해야하지만 대량 트래픽시 tcp 연결 종료 과정에서 클라이언트의 소켓을 재사용하게 되면서 503 에러가 발생한 것 이었다.</p>
+        <hr />
+        <h3>5. 해결 방법 시도</h3>
+        <p>istio의 destinationRule을 통해서 쿠버네티스 내부 통신에서 특정 서비스로 향할 때 유휴 소켓 정리 시간을 조절하였다. (http idleTimeout) 그러자 부하테스트를 진행해도 503 에러가 발생하지않았다.</p>
+        <p><figure><img src="https://velog.velcdn.com/images/rookie0031/post/7ab39efc-c265-4f9e-a39a-d5ebcb99ecac/image.png" alt="" loading="lazy" /></figure></p>
+        <h3>6. 운영 환경 적용</h3>
+        <p>이후 운영 환경에 적용하여 해당 에러가 90% 이상 감소함을 확인하였다.</p>
+        <hr />
+        <h2>후기</h2>
+        <p>원인의 파악과 해결 과정에서 정말 많은 것을 배웠던 트러블슈팅이다.</p>
+        <ol>
+        <li>가장 기초적으로 모든 원인 파악의 시작은 반드시 에러로그를 확인해야한다는 원칙을 다시 일깨워주었다.</li>
+        </ol>
+        <ol>
+        <li>1번은 수행하기위해 사내 observability가 정말 잘 갖춰져야한다는 것을 배웠다. (잘 갖춰져있어서 정말 다행..)</li>
+        </ol>
+        <ol>
+        <li>os 레벨에서의 소켓에 대해서 다시 공부하게 해주었고, 역시나 cs 공부를 꾸준히 해야한다고 느꼈다..</li>
+        </ol>
+        <ol>
+        <li>ephemeral container를 사용한 디버깅 방법에 대해서 익혔다! 이후에도 netshoot 컨테이너를 주입하여 다양하게 트러블슈팅에 사용하고있다.</li>
+        </ol>
+        <hr />
+        <p style="font-size: 0.9rem; color: var(--muted);">
+          Originally published on <a class="squiggly" href="https://velog.io/@rookie0031/Istio-도입후-503-conenction-refused-에러-트러블-슈팅" target="_blank" rel="noopener">Velog</a>.
+        </p>
+      </div>
+    </article>
+
+    <footer class="site-footer">
+      <span>© 2026 Jisu Jang (quo77a)</span>
+      <div>
+        <a href="https://www.linkedin.com/in/jisu0031/" target="_blank" rel="noopener">LinkedIn</a>
+        <span> / </span>
+        <a href="https://github.com/quo77a" target="_blank" rel="noopener">GitHub</a>
+        <span> / </span>
+        <a href="https://velog.io/@rookie0031/posts" target="_blank" rel="noopener">Velog</a>
+      </div>
+    </footer>
+  </div>
+  <script src="../lang.js"></script>
+</body>
+</html>
