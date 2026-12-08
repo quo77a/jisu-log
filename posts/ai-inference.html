@@ -45,10 +45,10 @@
           최근 Gemini 4 세대가 본격적으로 풀리면서 <strong>Hydrogen, Carbon</strong>에 이어 11월에는 밸런스형 워크호스인 <strong>Neon</strong>까지 합류했다. (초기 모델이었던 Argon의 자리를 실질적으로 Neon이 이어받는 흐름이다.) 흥미로운 건 이제 단순히 "큰 모델 vs 작은 모델"로만 나뉘지 않고, 같은 모델 안에서도 <code>thinking_level</code> 같은 파라미터로 <strong>추론의 깊이</strong>를 직접 조절하게 되었다는 점이다.
         </p>
         <p>
-          실무에서 고객들과 AI 이야기를 나누거나 직접 에이전트를 돌려보면 "Inference 비용", "추론 모델", "Temperature" 같은 단어를 하루에도 몇 번씩 쓰게 된다. 그런데 솔직히 처음엔 나도 "추론 = 그냥 모델 돌려서 답 뽑는 거" 정도로 퉁치고 넘어갔던 것 같다.. ㅎㅎ
+          Sales Engineer로서 고객들과 이야기를 나누다 보면 자연스럽게 AI 추론(Inference)이나 API 호출 시의 Temperature 설정 같은 주제들이 자주 나온다. 사실 이전까지 DevOps 엔지니어로 일할 때는 주로 API 호출 상태나 애플리케이션·인프라 레벨의 에러 위주로만 들여다봤었다.
         </p>
         <p>
-          그래서 이번 기회에 무심코 지나쳤던 <strong>AI 추론의 본질</strong>을 한 단계 아래까지 파고들어 보려고 한다. 모델이 확률로 다음 단어를 고르는 원리부터, 호출 순간 GPU와 VRAM 안에서 벌어지는 일, 그리고 Gemini 4(Hydrogen·Neon·Carbon)의 추론 깊이 조절까지 한 번에 정리해보자.
+          그런데 최근 <strong>Agent Observability</strong> 분야에 흥미를 가지고 깊이 파고들며 일을 하다 보니, 자연스럽게 <em>"그렇다면 AI에서 말하는 추론이란 정확히 무엇일까?"</em>라는 근본 원리에도 관심이 생기기 시작했다. 이번 글에서는 모델이 확률로 다음 단어를 고르는 원리부터 호출 순간 GPU와 VRAM 안에서 벌어지는 일, 그리고 Gemini 4(Hydrogen·Neon·Carbon)의 추론 깊이 조절까지 한 번에 정리해보려고 한다.
         </p>
         <div class="callout">
           AI 서비스를 개발하거나 모델 선택·파라미터 튜닝을 고민 중인 분들께 도움이 되었으면 좋겠다!
@@ -216,7 +216,7 @@ print(interaction.output_text)</code></pre>
           With the rollout of the Gemini 4 family—expanding from <strong>Hydrogen</strong> and <strong>Carbon</strong> to the newly released balanced workhorse <strong>Neon</strong> (effectively succeeding early Argon)—model selection is no longer just about parameter size. Even within the same model, engineers now explicitly control <strong>reasoning depth</strong> through parameters like <code>thinking_level</code>.
         </p>
         <p>
-          In day-to-day engineering, we casually throw around terms like inference cost, latency, and temperature. This post digs one layer deeper into what AI inference actually does: from probabilistic token sampling, to GPU matrix multiplication and VRAM bandwidth, to how Gemini 4's Hydrogen, Neon, and Carbon tiers trade off speed and reasoning depth.
+          In conversations with customers as a Sales Engineer, topics like AI inference and API temperature settings come up all the time. Earlier in my career as a DevOps engineer, I mostly focused on API calls and application-level errors. But as I started digging deeper into <strong>Agent Observability</strong>, I naturally became curious about what AI inference actually means under the hood—from probabilistic token sampling and GPU/VRAM mechanics to how Gemini 4's Hydrogen, Neon, and Carbon tiers balance speed and reasoning depth.
         </p>
         <div class="callout">
           Hope this helps engineers building AI products or tuning inference parameters in production!
@@ -300,7 +300,7 @@ print(interaction.output_text)</code></pre>
           随着 Gemini 4 家族全面铺开——在 <strong>Hydrogen</strong> 与 <strong>Carbon</strong> 之外，11 月又迎来了定位均衡主力（Workhorse）的 <strong>Neon</strong>（实质上接替了早期的 Argon）——模型选型不再只是“大模型 vs 小模型”。开发者现在可以直接通过 <code>thinking_level</code> 等参数控制同一模型的<strong>思考深度</strong>。
         </p>
         <p>
-          平时在工程实践中我们常聊推理成本、延迟和 Temperature，但很容易把“AI 推理”当成黑盒。本文从概率采样讲起，深入 GPU 内部（VRAM 带宽、Prefill 与 Decode），最后结合 Gemini 4（Hydrogen·Neon·Carbon）拆解测试时计算（Test-time Compute）的取舍。
+          作为 Sales Engineer 与客户交流时，AI 推理（Inference）以及 API 调用中的 Temperature 等话题越来越常被提起。过去做 DevOps 工程师时，我更多关注的是 API 调用和传统应用层报错；但随着最近深入钻研 <strong>Agent Observability</strong>，我也自然对“AI 推理的底层到底发生了什么”产生了浓厚兴趣。本文从概率采样讲起，一路深入 GPU 与显存机制，再结合 Gemini 4（Hydrogen·Neon·Carbon）拆解推理深度的权衡。
         </p>
         <div class="callout">
           希望能帮助正在开发 AI 应用或调优模型参数的工程师建立清晰的心智模型！
